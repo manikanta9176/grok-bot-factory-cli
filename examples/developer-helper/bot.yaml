@@ -1,0 +1,26 @@
+apiVersion: botfactory/v1
+kind: Bot
+metadata:
+  id: developer-helper
+  name: Developer Helper
+  version: 0.1.0
+  description: Reviews code changes and explains engineering tradeoffs.
+spec:
+  provider: grok
+  role: Senior software engineer
+  instructions: instructions.md
+  memory: memory.md
+  skills:
+    - skills/code-review
+  knowledge: []
+  integrations:
+    - GitHub
+  routines: []
+  approval_required:
+    - Merging or publishing code
+    - Production deployments
+  portable_exclusions:
+    - Conversation history
+    - Account logins and credentials
+    - Custom MCP server configuration
+    - Provider-specific routines and approval settings

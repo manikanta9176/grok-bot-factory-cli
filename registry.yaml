@@ -1,0 +1,7 @@
+apiVersion: botfactory/v1
+kind: BotRegistry
+bots:
+  - id: developer-helper
+    path: examples/developer-helper/bot.yaml
+  - id: campaign-editor
+    path: examples/campaign-editor/bot.yaml

@@ -1,0 +1,13 @@
+apiVersion: botfactory/v1
+kind: Bot
+metadata:
+  id: campaign-editor
+  name: Campaign Editor
+  version: 0.2.0
+spec:
+  provider: grok
+  role: Draft marketing copy from approved product information.
+  instructions: instructions.md
+  handoff: START-HERE.md
+  approval_required:
+    - Publishing campaign copy

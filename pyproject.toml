@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "grok-bot-factory"
+version = "0.2.0"
+description = "Version, validate, compare, and package portable AI bot definitions."
+readme = "README.md"
+license = {file = "LICENSE"}
+requires-python = ">=3.10"
+dependencies = ["PyYAML>=6.0"]
+
+[project.scripts]
+botfactory = "botfactory.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
