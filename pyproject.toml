@@ -11,6 +11,10 @@ license = {file = "LICENSE"}
 requires-python = ">=3.10"
 dependencies = ["PyYAML>=6.0"]
 
+[project.urls]
+Repository = "https://github.com/manikanta9176/grok-bot-factory-cli"
+Issues = "https://github.com/manikanta9176/grok-bot-factory-cli/issues"
+
 [project.scripts]
 botfactory = "botfactory.cli:main"
 
