@@ -115,7 +115,9 @@ Use the same command without that flag for later updates. The command commits
 `bot-bundles/campaign-editor.zip` on the destination's default branch using
 your configured Git author identity. You need direct push access to that
 branch. Existing public and internal destinations require `--allow-nonprivate`.
-Review your bundle before sharing it.
+Use `--dry-run` to list the bundle files and destination before any GitHub request.
+The CLI checks common credential formats. Review the files for private material
+and credentials in other formats before sharing.
 
 In GitHub, open the ZIP under `bot-bundles/` and download it. Extract it and
 follow the bot's handoff guide to recreate the bot in Grok.

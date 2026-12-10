@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "grok-bot-factory"
-version = "0.2.1"
+version = "0.2.2"
 description = "Version, validate, compare, and package portable AI bot definitions."
 readme = "README.md"
 license = {file = "LICENSE"}

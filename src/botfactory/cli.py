@@ -29,6 +29,12 @@ SECRET_FIELD_NAMES = {
     "token",
 }
 VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$")
+MAX_YAML_BYTES = 1024 * 1024
+SECRET_PATTERNS = (
+    re.compile(rb"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----"),
+    re.compile(rb"\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|xox[baprs]-[A-Za-z0-9-]{16,})\b"),
+    re.compile(rb"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b"),
+)
 ID_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 
 
@@ -37,12 +43,18 @@ class FactoryError(Exception):
 
 
 def read_yaml(path: Path) -> dict[str, Any]:
+    if not path.is_file():
+        raise FactoryError(f"Expected a YAML file at {path}.")
     try:
-        value = yaml.safe_load(path.read_text(encoding="utf-8"))
+        with path.open("rb") as source:
+            data = source.read(MAX_YAML_BYTES + 1)
+        if len(data) > MAX_YAML_BYTES:
+            raise FactoryError(f"YAML file exceeds 1 MiB: {path}")
+        value = yaml.safe_load(data)
     except OSError as exc:
         raise FactoryError(f"Cannot read {path}: {exc}") from exc
-    except yaml.YAMLError as exc:
-        raise FactoryError(f"Invalid YAML in {path}: {exc}") from exc
+    except (yaml.YAMLError, RecursionError) as exc:
+        raise FactoryError(f"Invalid or overly nested YAML in {path}.") from exc
     if not isinstance(value, dict):
         raise FactoryError(f"{path} must contain a YAML mapping.")
     return value
@@ -54,7 +66,12 @@ def safe_repo_path(root: Path, parent: Path, value: Any, label: str) -> Path:
     candidate = Path(value)
     if candidate.is_absolute():
         raise FactoryError(f"{label} must be relative to its bot definition.")
-    resolved = (parent / candidate).resolve()
+    source = parent
+    for part in candidate.parts:
+        source = source / part
+        if source.is_symlink():
+            raise FactoryError(f"{label} must not use a symlink: {value}")
+    resolved = source.resolve()
     try:
         resolved.relative_to(root.resolve())
     except ValueError as exc:
@@ -103,7 +120,14 @@ def load_registry(registry_path: Path) -> tuple[Path, dict[str, Any], list[dict[
     return root, registry, errors, normalized
 
 
-def _walk_secret_fields(value: Any, path: str = "") -> list[str]:
+def _walk_secret_fields(value: Any, path: str = "", seen: set[int] | None = None) -> list[str]:
+    if not isinstance(value, (dict, list)):
+        return []
+    if seen is None:
+        seen = set()
+    if id(value) in seen:
+        return []
+    seen.add(id(value))
     found: list[str] = []
     if isinstance(value, dict):
         for key, child in value.items():
@@ -111,19 +135,32 @@ def _walk_secret_fields(value: Any, path: str = "") -> list[str]:
             child_path = f"{path}.{key}" if path else str(key)
             if normalized in SECRET_FIELD_NAMES:
                 found.append(child_path)
-            found.extend(_walk_secret_fields(child, child_path))
+            found.extend(_walk_secret_fields(child, child_path, seen))
     elif isinstance(value, list):
         for index, child in enumerate(value):
-            found.extend(_walk_secret_fields(child, f"{path}[{index}]"))
+            found.extend(_walk_secret_fields(child, f"{path}[{index}]", seen))
     return found
 
 
 def restricted_file(path: Path) -> bool:
+    name = path.name.lower()
     return (
-        path.name == ".env" or path.name.startswith(".env.")
-        or path.suffix.lower() in {".pem", ".key"}
-        or ".git" in path.parts
+        name == ".env" or name.startswith(".env.")
+        or name in {".netrc", ".npmrc", ".pypirc", "id_rsa", "id_ed25519"}
+        or path.suffix.lower() in {".pem", ".key", ".p12", ".pfx"}
+        or any(part.lower() in {".git", ".ssh"} or "\\" in part or ":" in part for part in path.parts[1:])
     )
+
+
+def contains_known_secret(path: Path) -> bool:
+    with path.open("rb") as source:
+        overlap = b""
+        while chunk := source.read(64 * 1024):
+            data = overlap + chunk
+            if any(pattern.search(data) for pattern in SECRET_PATTERNS):
+                return True
+            overlap = data[-512:]
+    return False
 
 
 def bot_files(root: Path, manifest_path: Path, spec: dict[str, Any]) -> tuple[list[Path], list[str]]:
@@ -170,7 +207,7 @@ def bot_files(root: Path, manifest_path: Path, spec: dict[str, Any]) -> tuple[li
                 if not skill_file.is_file():
                     errors.append(f"{label} directory must contain SKILL.md.")
                     continue
-                candidates = sorted(path for path in resolved.rglob("*") if path.is_file())
+                candidates = sorted(path for path in resolved.rglob("*") if path.is_symlink() or path.is_file())
                 if any(path.is_symlink() or restricted_file(path) for path in candidates):
                     errors.append(f"{label} contains a symlink or restricted file, which must not be packaged.")
                     continue
@@ -180,7 +217,13 @@ def bot_files(root: Path, manifest_path: Path, spec: dict[str, Any]) -> tuple[li
             else:
                 errors.append(f"{label} must point to a SKILL.md file or a directory containing one.")
 
-    return list(dict.fromkeys(files)), errors
+    unique_files = list(dict.fromkeys(files))
+    for path in unique_files:
+        if restricted_file(path):
+            errors.append(f"Restricted archive path: {path.relative_to(root)}")
+        elif contains_known_secret(path):
+            errors.append(f"Possible credential in {path.relative_to(root)}. Remove it before packaging.")
+    return unique_files, errors
 
 
 def inspect_bot(root: Path, bot_id: str, manifest_path: Path) -> tuple[dict[str, Any] | None, list[str], list[str], list[Path]]:
@@ -461,7 +504,7 @@ def command_pack(args: argparse.Namespace) -> int:
         "",
     ])
 
-    if output.resolve() in files or restricted_file(output.resolve()):
+    if output.resolve() in [*files, registry_path.resolve()] or restricted_file(output.resolve()):
         raise FactoryError("Choose an output path separate from the source files.")
     registry_entry = {"id": args.id, "path": manifest_path.relative_to(root).as_posix()}
     bundle_registry = {"apiVersion": API_VERSION, "kind": "BotRegistry", "bots": [registry_entry]}
@@ -472,9 +515,13 @@ def command_pack(args: argparse.Namespace) -> int:
         staged = Path(staging) / "bundle.zip"
         with zipfile.ZipFile(staged, "w", compression=zipfile.ZIP_DEFLATED) as archive:
             for path in files:
-                archive.write(path, path.relative_to(root).as_posix())
-            archive.writestr("registry.yaml", yaml.safe_dump(bundle_registry, sort_keys=False))
-            archive.writestr(notes_path.relative_to(root).as_posix(), "\n".join(lines))
+                entry = zipfile.ZipInfo(path.relative_to(root).as_posix())
+                entry.compress_type = zipfile.ZIP_DEFLATED
+                entry.external_attr = 0o100644 << 16
+                with path.open("rb") as source, archive.open(entry, "w", force_zip64=True) as target:
+                    shutil.copyfileobj(source, target)
+            archive.writestr(zipfile.ZipInfo("registry.yaml"), yaml.safe_dump(bundle_registry, sort_keys=False))
+            archive.writestr(zipfile.ZipInfo(notes_path.relative_to(root).as_posix()), "\n".join(lines))
         staged.replace(output)
 
     print(f"Packaged {args.id} to {output}")
@@ -501,14 +548,27 @@ def command_push(args: argparse.Namespace) -> int:
         if result:
             return result
 
+        if args.dry_run:
+            print(f"Destination: {args.repo}")
+            print(f"Repository: {'create private' if args.create_private else 'use existing'}")
+            with zipfile.ZipFile(bundle) as archive:
+                for name in archive.namelist():
+                    print(f"  {name}")
+            return 0
+
         if args.create_private:
             run("gh", "repo", "create", args.repo, "--private")
-        repo = json.loads(run("gh", "repo", "view", args.repo, "--json", "nameWithOwner,visibility"))
-        if repo["visibility"] != "PRIVATE" and not args.allow_nonprivate:
-            raise FactoryError("The destination is not private. Use --allow-nonprivate to confirm this destination.")
+        def check_destination() -> None:
+            repo = json.loads(run("gh", "repo", "view", args.repo, "--json", "nameWithOwner,visibility"))
+            if repo["nameWithOwner"].lower() != args.repo.lower():
+                raise FactoryError("The repository was renamed or moved. Confirm its current owner and name.")
+            if repo["visibility"] != "PRIVATE" and not args.allow_nonprivate:
+                raise FactoryError("The destination is not private. Use --allow-nonprivate to confirm this destination.")
+
+        check_destination()
 
         checkout = stage / "repository"
-        run("gh", "repo", "clone", repo["nameWithOwner"], str(checkout))
+        run("gh", "repo", "clone", f"https://github.com/{args.repo}", str(checkout))
         bundles = checkout / "bot-bundles"
         target = bundles / bundle.name
         if bundles.is_symlink() or target.is_symlink() or (target.exists() and not target.is_file()):
@@ -518,12 +578,13 @@ def command_push(args: argparse.Namespace) -> int:
         shutil.copyfile(bundle, target)
         run("git", "add", "--", relative, cwd=checkout)
         if not run("git", "diff", "--cached", "--name-only", cwd=checkout):
-            print(f"{repo['nameWithOwner']} already has this bundle.")
+            print(f"{args.repo} already has this bundle.")
             return 0
         run("git", "commit", "-m", f"Update {args.id} bot bundle", cwd=checkout)
         branch = run("git", "branch", "--show-current", cwd=checkout)
+        check_destination()
         run("git", "push", "origin", f"HEAD:refs/heads/{branch}", cwd=checkout)
-        print(f"Pushed {relative} to {repo['nameWithOwner']} ({branch}).")
+        print(f"Pushed {relative} to {args.repo} ({branch}).")
     return 0
 
 
@@ -567,6 +628,7 @@ def build_parser() -> argparse.ArgumentParser:
     push_parser.add_argument("--repo", required=True, metavar="OWNER/REPO", help="Destination on GitHub.com.")
     push_parser.add_argument("--create-private", action="store_true", help="Create the destination as a new private repository.")
     push_parser.add_argument("--allow-nonprivate", action="store_true", help="Allow a public or internal destination.")
+    push_parser.add_argument("--dry-run", action="store_true", help="List bundle contents and destination without contacting GitHub.")
     push_parser.add_argument("--registry", default="registry.yaml", help="Registry file or repository directory.")
     push_parser.set_defaults(handler=command_push)
 
@@ -580,7 +642,7 @@ def main() -> None:
         args.out = str(Path(args.out) / f"{args.id}.zip")
     try:
         result = args.handler(args)
-    except (FactoryError, OSError, UnicodeError) as exc:
+    except (FactoryError, OSError, UnicodeError, RecursionError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         result = 1
     raise SystemExit(result)

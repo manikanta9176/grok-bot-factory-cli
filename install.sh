@@ -2,7 +2,7 @@
 set -eu
 
 install_botfactory() {
-    release="v0.2.1"
+    release="v0.2.2"
     source_url="https://github.com/manikanta9176/grok-bot-factory-cli/archive/refs/tags/$release.tar.gz"
     python=${BOTFACTORY_PYTHON:-python3}
     data_dir=${XDG_DATA_HOME:-"$HOME/.local/share"}/grok-bot-factory-cli
