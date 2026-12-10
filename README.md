@@ -19,7 +19,14 @@ The included Developer Helper is an example only; it is not an existing or deplo
 
 ## Install
 
-Requires Python 3.10 or newer. On macOS or Linux, install the CLI with:
+Requires Python 3.10 or newer. If you have [pipx](https://pipx.pypa.io/stable/):
+
+~~~sh
+pipx install grok-bot-factory
+~~~
+
+Run `botfactory --help` to get started, or `pipx upgrade grok-bot-factory` to update.
+On macOS or Linux, you can also use the GitHub installer:
 
 ~~~sh
 curl -fsSL https://github.com/manikanta9176/grok-bot-factory-cli/releases/latest/download/install.sh | sh
