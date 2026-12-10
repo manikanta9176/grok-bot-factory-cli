@@ -19,7 +19,28 @@ The included Developer Helper is an example only; it is not an existing or deplo
 
 ## Install
 
-Requires Python 3.10 or newer.
+Requires Python 3.10 or newer. On macOS or Linux, install the CLI with:
+
+~~~sh
+curl -fsSL https://github.com/manikanta9176/grok-bot-factory-cli/releases/latest/download/install.sh | sh
+~~~
+
+The installer uses a virtual environment in your user directory and puts
+`botfactory` in `~/.local/bin` by default. Run `botfactory --help` from any
+directory. Re-run the installer to upgrade.
+
+The commands below use the demo registry from a checkout. Clone the repository
+and enter it to try the examples:
+
+~~~sh
+git clone https://github.com/manikanta9176/grok-bot-factory-cli.git
+cd grok-bot-factory-cli
+botfactory list
+~~~
+
+### Install from source or on Windows
+
+Run the following from that checkout if you prefer a project virtual environment.
 
 ~~~sh
 python -m venv .venv
